@@ -1,6 +1,6 @@
-# Nmap for Android (Fork)
+# Nmap for Wear OS
 
-This is a fork of [Nmap](https://nmap.org/), cross-compiled and modified to run on Android devices (AArch64, Android API 24).
+This is a fork of [Nmap](https://nmap.org/), cross-compiled and modified to run on WearOS devices.
 
 ---
                                                                            
@@ -37,7 +37,7 @@ Nmap ("Network Mapper") is a powerful open-source tool for network discovery and
 
 ```bash
 # Clone the repo
-git clone https://github.com/aeticusdev/nmap-android.git
+git clone https://github.com/PentWatch/nmap-wearos.git
 cd nmap-android
 
 # Set your NDK path (adjust if needed)
