@@ -5,6 +5,24 @@ on:
     tags:
       - "v1*"
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publicar en GitHub Releases"
+        type: boolean
+        default: false
+      release_tag:
+        description: "Tag de la release (ej: v1.0.0). Obligatorio si publish = true"
+        type: string
+        required: false
+        default: ""
+      prerelease:
+        description: "Marcar como pre-release"
+        type: boolean
+        default: false
+      draft:
+        description: "Crear como borrador (draft)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -17,6 +35,8 @@ env:
   # Triple GNU "canonico" que esperan los scripts autoconf (--host=...)
   GNU_HOST_TRIPLE: arm-linux-androideabi
   NDK_VERSION: r27b
+  # Tag efectivo: en push de tag usa el tag; en manual usa el input o manual-N
+  RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag || format('manual-{0}', github.run_number) }}
 
 jobs:
   build:
@@ -24,6 +44,16 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Validate inputs
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${{ inputs.release_tag }}" ]]; then
+            echo "ERROR: publish=true requiere indicar release_tag (ej: v1.0.0)"
+            exit 1
+          fi
+
       - name: Checkout source code
         uses: actions/checkout@v4
 
@@ -285,14 +315,10 @@ jobs:
         run: |
           set -euo pipefail
 
-          RELEASE_TAG="${GITHUB_REF_NAME:-manual-${GITHUB_RUN_NUMBER}}"
           ZIP_NAME="nmap-android-armeabi-v7a-${RELEASE_TAG}.zip"
 
-          # Armamos el contenido del paquete en un directorio de staging
-          # APARTE de "release/". Asi "release/" termina con SOLO el zip
-          # final + SHA256SUMS, y no con copias sueltas de nmap/share que
-          # GitHub Actions volveria a empaquetar (duplicado) al generar el
-          # zip de descarga del artifact.
+          # Staging aparte de "release/" para que release/ tenga SOLO
+          # el zip final + SHA256SUMS (sin duplicados en el artifact).
           rm -rf staging release
           mkdir -p staging/share/nmap
           mkdir -p release
@@ -301,7 +327,6 @@ jobs:
           chmod 755 staging/nmap
 
           # Archivos de datos que nmap busca en runtime (NMAPDATADIR).
-          # Sin esto falla "Unable to find nmap-services", NSE no arranca, etc.
           cp nmap-services staging/share/nmap/
           cp nmap-rpc staging/share/nmap/
           cp nmap-os-db staging/share/nmap/
@@ -330,7 +355,7 @@ jobs:
           )
 
           file staging/nmap
-          echo "--- Contenido final de release/ (esto es lo que sube el artifact) ---"
+          echo "--- Contenido final de release/ ---"
           ls -lh release
 
       - name: Upload build artifacts
@@ -343,6 +368,10 @@ jobs:
   release:
     name: Create GitHub release
     needs: build
+    # Push de tag -> siempre publica. Manual -> solo si marcaste "publish"
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish)
     runs-on: ubuntu-latest
 
     steps:
@@ -352,14 +381,23 @@ jobs:
           name: nmap-android-armeabi-v7a-binaries
           path: release/
 
+      - name: List files to publish
+        shell: bash
+        run: |
+          echo "Tag: ${RELEASE_TAG}"
+          ls -lh release/
+
       - name: Create GitHub release
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name }}
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: ${{ env.RELEASE_TAG }}
+          # Si el tag no existe (lanzamiento manual), se crea sobre este commit
+          target_commitish: ${{ github.sha }}
           files: release/*
-          draft: false
-          prerelease: false
+          fail_on_unmatched_files: true
+          draft: ${{ github.event_name == 'workflow_dispatch' && inputs.draft || false }}
+          prerelease: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease || false }}
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
